@@ -232,7 +232,7 @@ form[hidden]{display:none!important}
   </div>
 </main>
 
-<script src="data.js?v=8"></script>
+<script src="data.js?v=9"></script>
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -327,7 +327,7 @@ function renderBonus(all) {
     ['Подарочные беседки', live.filter(b => b.gift).length, `за каждый ${LOYALTY.stampsForGift}-й визит`],
   ].map(([l, v, s]) => `<div class="kpi"><small>${l}</small><b>${v}</b><span>${s}</span></div>`).join('');
 
-  const refs = {};
+  const refs = Object.create(null);
   byRef.forEach(b => { const r = refs[b.refBy] ||= { n: 0, done: 0 }; r.n++; if (b.status === 'done') r.done++; });
   const rows = Object.entries(refs).sort((a, b) => b[1].n - a[1].n);
   $('#refTable').innerHTML = rows.length ? `<table class="list"><tr><th>Код</th><th>Друзей</th><th>Отдохнули</th><th>К начислению</th></tr>${rows.map(([c, r]) => `<tr><td><b>${esc(c)}</b></td><td>${r.n}</td><td>${r.done}</td><td><b>${(r.done * LOYALTY.refReward).toLocaleString('ru-RU')} 🌰</b></td></tr>`).join('')}</table>` : '<div class="empty">Пока никто не пришёл по приглашению</div>';
@@ -389,10 +389,10 @@ function renderKanban(all) {
 function card(b) {
   const flags = [b.pet && '🐕 питомец', b.late && '🌙 поздний заезд', b.mine && '📱 из приложения',
     b.refBy && '👥 от друга ' + esc(b.refBy), b.coinsSpent && '🌰 −' + b.coinsSpent, b.gift && '🎁 подарок'].filter(Boolean);
-  return `<div class="kc" draggable="true" data-id="${b.id}"><b>${esc(b.itemName)}</b>
+  return `<div class="kc" draggable="true" data-id="${esc(b.id)}"><b>${esc(b.itemName)}</b>
     <div class="m">${dShort(b.date)} · ${b.guests} чел.<br>${esc(b.name)} · ${esc(b.phone)}${b.comment ? `<br>«${esc(b.comment)}»` : ''}</div>
     ${flags.length ? `<div class="flags">${flags.map(f => `<em>${f}</em>`).join('')}</div>` : ''}
-    <div class="f"><strong>${rub(b.total) || '0 ₽'}</strong><select data-id="${b.id}">${STATUSES.map(s => `<option value="${s.id}" ${s.id === b.status ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div></div>`;
+    <div class="f"><strong>${rub(b.total) || '0 ₽'}</strong><select data-id="${esc(b.id)}">${STATUSES.map(s => `<option value="${s.id}" ${s.id === b.status ? 'selected' : ''}>${s.label}</option>`).join('')}</select></div></div>`;
 }
 
 function renderOcc(all) {
@@ -412,7 +412,7 @@ function renderOcc(all) {
 
 function renderList(all) {
   $('#list').innerHTML = all.length ? `<tr><th>№</th><th>Дата</th><th>Объект / услуга</th><th>Гость</th><th>Гостей</th><th>Сумма</th><th>Статус</th><th></th></tr>` +
-    all.map(b => `<tr><td>${shortId(b.id)}</td><td>${dShort(b.date)}</td><td>${esc(b.itemName)}</td><td>${esc(b.name)}<br><span style="color:var(--muted)">${esc(b.phone)}</span></td><td>${b.guests}</td><td><b>${rub(b.total) || '0 ₽'}</b></td><td><span class="pill" style="background:${stOf(b.status).color}">${stOf(b.status).label}</span></td><td><button title="Удалить" data-del="${b.id}">🗑</button></td></tr>`).join('')
+    all.map(b => `<tr><td>${esc(shortId(b.id))}</td><td>${dShort(b.date)}</td><td>${esc(b.itemName)}</td><td>${esc(b.name)}<br><span style="color:var(--muted)">${esc(b.phone)}</span></td><td>${b.guests}</td><td><b>${rub(b.total) || '0 ₽'}</b></td><td><span class="pill" style="background:${stOf(b.status).color}">${stOf(b.status).label}</span></td><td><button title="Удалить" data-del="${esc(b.id)}">🗑</button></td></tr>`).join('')
     : '<tr><td class="empty">Броней пока нет — нажмите «Демо-данные» или оформите бронь в приложении</td></tr>';
   $$('[data-del]').forEach(x => x.onclick = () => { if (confirm('Удалить бронь?')) removeBooking(x.dataset.del); });
 }

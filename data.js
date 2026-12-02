@@ -117,7 +117,7 @@ const Store = {
   save(list) {
     try { localStorage.setItem(this.key, JSON.stringify(list)); } catch {}
   },
-  add(b) { const l = this.all(); l.unshift(b); this.save(l); return b; },
+  add(b) { const l = this.all().filter(item => item.id !== b.id); l.unshift(b); this.save(l); return b; },
   update(id, patch) { const l = this.all().map(b => b.id === id ? { ...b, ...patch } : b); this.save(l); },
   remove(id) { this.save(this.all().filter(b => b.id !== id)); },
 };
@@ -200,6 +200,17 @@ const COLS = { placeId: 'place_id', svcId: 'svc_id', itemName: 'item_name', coin
 const toRow = b => { const r = {}; ['id', 'placeId', 'svcId', 'itemName', 'date', 'guests', 'pet', 'late', 'name', 'phone', 'comment', 'base', 'total', 'coinsSpent', 'refDiscount', 'refBy', 'gift', 'loyaltyCode', 'status'].forEach(k => r[COLS[k] || k] = b[k] ?? null); return r; };
 const fromRow = r => { const b = { ...r }; Object.entries(COLS).forEach(([k, c]) => { b[k] = r[c]; delete b[c]; }); return b; };
 
+function bookingError(error) {
+  const messages = {
+    SLOT_FULL: 'На выбранную дату уже не хватает свободных мест. Выберите другую дату.',
+    INVALID_BOOKING: 'Проверьте выбранный объект, дату и число гостей.',
+    MEMBER_PROOF: 'Для доступа к бонусам откройте приложение на устройстве с историей бронирований или обратитесь к администратору.',
+    STORAGE_REQUIRED: 'Разрешите сохранение данных в браузере для работы бонусной карты.',
+    PRICE_CHANGED: 'Цена снова изменилась. Проверьте сумму и повторите отправку.'
+  };
+  return Object.entries(messages).find(([key]) => error.message.includes(key))?.[1];
+}
+
 const Api = {
   session() { try { return JSON.parse(sessionStorage.getItem('yagmort.admin')) || null; } catch { return null; } },
   async req(path, { method = 'GET', body, auth = false, prefer } = {}) {
@@ -213,7 +224,21 @@ const Api = {
   },
   rpc(fn, args) { return this.req('/rest/v1/rpc/' + fn, { method: 'POST', body: args }); },
   // гость
-  createBooking(b) { return this.req('/rest/v1/bookings', { method: 'POST', body: toRow(b), prefer: 'return=minimal' }); },
+  async member(phone) {
+    const me = Loyalty.get();
+    const secret = me.memberSecret || crypto.randomUUID();
+    Loyalty.set({ memberSecret: secret });
+    if (Loyalty.get().memberSecret !== secret) throw new Error('STORAGE_REQUIRED');
+    const code = await this.rpc('register_member', { member_phone: phone, secret, proof: Store.all().filter(b => b.mine).map(b => b.id) });
+    Loyalty.set({ memberRegistered: true, code });
+    return code;
+  },
+  async createBooking(b, options, expected) {
+    const me = Loyalty.get();
+    if (me.joinedAt && !me.memberRegistered) await this.member(me.phone);
+    return this.rpc('submit_booking', { draft: toRow(b), options, expected,
+      secret: me.joinedAt ? Loyalty.get().memberSecret : null });
+  },
   statuses(ids) { return this.rpc('booking_statuses', { ids }); },
   cancel(id) { return this.rpc('cancel_booking', { bid: id }); },
   refRewards(code) { return this.rpc('ref_rewards', { code }); },
