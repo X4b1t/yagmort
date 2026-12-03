@@ -1,3 +1,4 @@
+begin;
 -- Схема базы данных парка «Яг-Морт» для Supabase.
 -- Выполнить один раз: Supabase → SQL Editor → New query → вставить → Run.
 
@@ -39,8 +40,7 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 drop policy if exists "guest can create booking" on public.bookings;
-create policy "guest can create booking" on public.bookings
-  for insert to anon, authenticated with check (status = 'new');
+-- Гостевые заявки создаёт submit_booking после проверки цены и доступности.
 
 drop policy if exists "admin full access" on public.bookings;
 create policy "admin full access" on public.bookings
@@ -80,7 +80,6 @@ grant execute on function public.booking_statuses(text[]), public.cancel_booking
 grant execute on function public.is_admin() to authenticated;
 
 -- Права на таблицы (что именно разрешено — решают политики RLS выше)
-grant insert on public.bookings to anon, authenticated;
 grant select, update, delete on public.bookings to authenticated;
 grant select on public.admins to authenticated;
 -- Объекты на карте и фото объектов. Выполнить после supabase.sql.
@@ -150,3 +149,193 @@ on conflict (id) do nothing;
 
 -- События, программы и акции хранятся в таблице places (id «ev-…», первая строка facts = '__event__'),
 -- поэтому отдельная таблица и новые права не нужны.
+
+-- Обновление бронирования. В существующем проекте можно повторно выполнить весь файл.
+-- Старые брони сохраняются, включая занятые даты с несколькими заявками.
+create schema if not exists booking_private;
+revoke all on schema booking_private from public, anon, authenticated;
+
+create table if not exists booking_private.members (
+  phone text primary key,
+  secret uuid not null unique,
+  code text not null unique
+);
+create table if not exists booking_private.member_bookings (
+  booking_id text primary key references public.bookings(id) on delete cascade,
+  member_phone text not null references booking_private.members(phone)
+);
+-- Вместимость групповой активности на день. NULL (нет записи) = по предварительной записи без квоты.
+create table if not exists booking_private.capacities (
+  activity_id text primary key,
+  seats integer not null check (seats > 0)
+);
+
+create or replace function public.register_member(member_phone text, secret uuid, proof text[])
+returns text language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  digits text := regexp_replace(member_phone, '[^0-9]', '', 'g');
+  m booking_private.members;
+  h int := 0;
+  code36 text := '';
+  i int;
+begin
+  if digits is null or digits !~ '^7[0-9]{10}$' or secret is null then raise exception 'INVALID_BOOKING'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('phone:' || digits, 0));
+  select * into m from booking_private.members where phone = digits;
+  if found then
+    if m.secret <> secret then raise exception 'MEMBER_PROOF'; end if;
+    return m.code;
+  end if;
+  -- Для переноса действующей карты нужны секретные номера прежних броней с этого телефона.
+  if exists (select from public.bookings b where regexp_replace(b.phone,'[^0-9]','','g') = digits and b.loyalty_code is not null)
+    and not exists (select from public.bookings b where b.id = any(proof) and b.loyalty_code is not null
+      and regexp_replace(b.phone,'[^0-9]','','g') = digits) then raise exception 'MEMBER_PROOF'; end if;
+  for i in 1..length(digits) loop h := (h * 31 + ascii(substr(digits,i,1))) % 1679616; end loop;
+  for i in 1..4 loop
+    code36 := substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',h % 36 + 1,1) || code36;
+    h := h / 36;
+  end loop;
+  m.code := 'YAG-' || code36;
+  if exists (select from booking_private.members x where x.code = m.code) then
+    m.code := 'YAG-' || upper(left(gen_random_uuid()::text,8));
+  end if;
+  insert into booking_private.members values (digits, secret, m.code);
+  insert into booking_private.member_bookings
+    select b.id, digits from public.bookings b where b.id = any(proof)
+      and regexp_replace(b.phone,'[^0-9]','','g') = digits on conflict do nothing;
+  return m.code;
+end $$;
+
+-- Триггер также защищает от конфликта при восстановлении отменённой заявки администратором.
+create or replace function booking_private.check_slot() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  activity text := coalesce(new.place_id, new.svc_id);
+  exclusive_place boolean;
+  capacity int;
+  used bigint;
+begin
+  if new.status = 'cancelled' then return new; end if;
+  if tg_op = 'UPDATE' then
+    if old.status <> 'cancelled' and (old.place_id,old.svc_id,old.date,old.guests)
+      is not distinct from (new.place_id,new.svc_id,new.date,new.guests) then return new; end if;
+  end if;
+  select new.place_id is not null and p.bookable in ('stay','day') into exclusive_place
+    from public.places p where p.id = new.place_id;
+  perform pg_advisory_xact_lock(hashtextextended('slot:' || activity || ':' || (new.date - date '2000-01-01')::text, 0));
+  if exclusive_place then
+    if exists (select from public.bookings b where b.place_id = new.place_id and b.date = new.date
+      and b.status <> 'cancelled' and b.id <> new.id) then raise exception 'SLOT_FULL'; end if;
+  else
+    select seats into capacity from booking_private.capacities where activity_id = activity;
+    if found then
+      select coalesce(sum(b.guests),0) into used from public.bookings b where coalesce(b.place_id,b.svc_id) = activity
+        and b.date = new.date and b.status <> 'cancelled' and b.id <> new.id;
+      if used + new.guests > capacity then raise exception 'SLOT_FULL'; end if;
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists booking_slot on public.bookings;
+create trigger booking_slot before insert or update on public.bookings for each row execute function booking_private.check_slot();
+
+create or replace function public.submit_booking(draft jsonb, options jsonb, expected integer, secret uuid)
+returns jsonb language plpgsql security definer set search_path = pg_catalog as $$
+declare
+  b public.bookings := jsonb_populate_record(null::public.bookings,draft);
+  prior public.bookings;
+  p public.places;
+  m booking_private.members;
+  digits text := regexp_replace(b.phone,'[^0-9]','','g');
+  balance bigint := 0;
+  visits int := 0;
+  gifts int := 0;
+  hist record;
+  referral text := options->>'referral';
+begin
+  if b.id is null or b.id !~ '^[A-Za-z0-9]{16,64}$' or digits is null or digits !~ '^7[0-9]{10}$'
+    or num_nonnulls(b.place_id,b.svc_id) <> 1 or b.date is null or b.guests is null or b.guests not between 1 and 30
+    then raise exception 'INVALID_BOOKING'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('phone:' || digits, 0));
+  select * into prior from public.bookings where id = b.id;
+  if found then
+    if prior.phone <> b.phone or (prior.place_id,prior.svc_id,prior.date,prior.guests,prior.name,prior.comment,prior.pet,prior.late)
+      is distinct from (b.place_id,b.svc_id,b.date,b.guests,b.name,b.comment,b.pet,b.late) then raise exception 'INVALID_BOOKING'; end if;
+    return jsonb_build_object('saved',true,'booking',to_jsonb(prior));
+  end if;
+  if b.date < (now() at time zone 'Europe/Moscow')::date then raise exception 'INVALID_BOOKING'; end if;
+  if secret is not null then
+    select * into m from booking_private.members x where x.secret = submit_booking.secret for update;
+    if not found then raise exception 'MEMBER_PROOF'; end if;
+    balance := 300 + 500 * public.ref_rewards(m.code);
+    for hist in select t.* from public.bookings t join booking_private.member_bookings mb on mb.booking_id = t.id
+      where mb.member_phone = m.phone and t.status <> 'cancelled' order by t.date,t.created_at,t.id loop
+      balance := balance - hist.coins_spent;
+      gifts := gifts + hist.gift::int;
+      if hist.status = 'done' then
+        balance := balance + round(hist.total * (case when visits >= 5 then .10 when visits >= 2 then .07 else .05 end)
+          * (case when extract(isodow from hist.date) between 1 and 4 then 2 else 1 end));
+        if hist.place_id is not null then visits := visits + 1; end if;
+      end if;
+    end loop;
+  end if;
+  select * into p from public.places where id = coalesce(b.place_id,'ev-' || b.svc_id) for share;
+  if not found or not p.active then raise exception 'INVALID_BOOKING'; end if;
+  b.item_name := p.name;
+  b.base := coalesce(p.price,0);
+  if b.place_id is not null then
+    if p.bookable is null or (p.cat = 'house' and b.guests > 8)
+      or (p.cat = 'gazebo' and p.id <> 'gaz12' and b.guests > 4) then raise exception 'INVALID_BOOKING'; end if;
+    if p.cat = 'house' then
+      b.base := b.base + greatest(0,b.guests-4)*500 + (case when b.pet then 500 else 0 end)
+        + (case when b.late and visits < 2 then 300 else 0 end);
+    elsif p.bookable = 'event' then b.base := b.base * b.guests;
+    end if;
+  else
+    if p.facts[1] is distinct from '__event__' or p.facts[5] = 'deleted' or coalesce(p.facts[6],'1') <> '1'
+      then raise exception 'INVALID_BOOKING'; end if;
+    if coalesce(p.facts[2],'') not in ('Акция','Программа') then b.base := b.base * b.guests; end if;
+  end if;
+  b.created_at := now();
+  b.status := 'new';
+  b.loyalty_code := m.code;
+  b.gift := coalesce((options->>'gift')::boolean and b.place_id like 'gaz4%' and visits / 5 > gifts,false);
+  b.total := case when b.gift then 0 else b.base end;
+  b.ref_by := null;
+  b.ref_discount := 0;
+  if referral is not null and b.total > 0 and referral is distinct from m.code and (
+    exists (select from booking_private.members x where x.code = referral and x.phone <> digits)
+    or exists (select from public.bookings t where t.loyalty_code = referral and t.status = 'done'
+      and regexp_replace(t.phone,'[^0-9]','','g') <> digits))
+    and not exists (select from public.bookings t where t.status <> 'cancelled' and
+      (regexp_replace(t.phone,'[^0-9]','','g') = digits or (m.code is not null and t.loyalty_code = m.code))) then
+    b.ref_by := referral;
+    b.ref_discount := least(500,b.total);
+    b.total := b.total - b.ref_discount;
+  end if;
+  b.coins_spent := case when (options->>'coins')::boolean then least(greatest(0,balance),floor(b.total * .3)) else 0 end;
+  b.total := b.total - b.coins_spent;
+  if b.total is distinct from expected then return jsonb_build_object('saved',false,'total',b.total); end if;
+  insert into public.bookings select b.*;
+  if m.phone is not null then insert into booking_private.member_bookings values (b.id,m.phone); end if;
+  return jsonb_build_object('saved',true,'booking',to_jsonb(b));
+end $$;
+
+-- Встроенные опубликованные услуги. Настройки, изменённые администратором, имеют приоритет.
+insert into public.places (id,name,price,cat,lat,lng,facts,sort,img,descr)
+select 'ev-' || v.id,v.name,v.price,'activity',0,0,array['__event__',v.tag,v.old_price,'','','1'],v.sort,v.img,v.descr
+from (values
+  ('knight','«Рыцарский день»',2000,'Событие','',0,'img/knight.jpg','Тематический день в парке: рыцарские испытания и игры для всей семьи.'),
+  ('trail','Тропа Яг-Морта',1500,'Прогулка','',1,'img/trail.jpg','Лесная тропа с легендами о Яг-Морте. Рейтинг 5,0.'),
+  ('quest','Командный Хогвардс-квест',1200,'Квест','1500',2,'img/quest.jpg','Командный квест в волшебной тематике для детей и взрослых.'),
+  ('disco','Пикник в лесу: детская дискотека',500,'Дети','',3,'img/disco.jpg','Танцы, игры и пикник на свежем воздухе.'),
+  ('bike','Прокат велосипеда',500,'Прокат','',4,'img/bike.jpg','Покатайтесь по лесным дорожкам парка.'),
+  ('badm','Прокат бадминтона',300,'Прокат','',5,'img/badminton.jpg','Ракетки и воланы для игры на поляне.'),
+  ('events','Тематические мероприятия',0,'Событие','',6,'img/events.jpg','Праздники в парке — следите за анонсами в группе.')
+) v(id,name,price,tag,old_price,sort,img,descr) on conflict (id) do nothing;
+
+revoke all on public.bookings from public, anon, authenticated;
+grant select, update, delete on public.bookings to authenticated;
+revoke all on function public.register_member(text,uuid,text[]),public.submit_booking(jsonb,jsonb,integer,uuid) from public;
+grant execute on function public.register_member(text,uuid,text[]),public.submit_booking(jsonb,jsonb,integer,uuid) to anon,authenticated;
+commit;

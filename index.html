@@ -309,7 +309,7 @@ ul.rules li{margin-bottom:6px}
   <div class="toast" id="toast"></div>
 </div>
 
-<script src="data.js?v=8"></script>
+<script src="data.js?v=9"></script>
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -587,7 +587,7 @@ function openBooking(target) {
   if (target?.startsWith('svc:')) { svcId = target.slice(4); placeId = null; }
   else if (target) placeId = target;
   const me = Loyalty.get();
-  bk = { placeId, svcId, date: todayISO(), guests: 2, pet: false, late: false, name: me.name || '', phone: me.phone || '', comment: '', useCoins: false, gift: false };
+  bk = { id: newBookingId(), placeId, svcId, date: todayISO(), guests: 2, pet: false, late: false, name: me.name || '', phone: me.phone || '', comment: '', useCoins: false, gift: false };
   renderBooking();
 }
 function bookItem() { return bk.svcId ? serviceById(bk.svcId) : placeById(bk.placeId); }
@@ -619,9 +619,9 @@ function renderBooking() {
   const perPerson = bk.svcId || it.bookable === 'event';
   const maxG = isHouse ? 8 : it.cat === 'gazebo' && it.id !== 'gaz12' ? 4 : 30;
   bk.guests = Math.min(bk.guests, maxG);
-  loadBusy(bk.placeId);
+  if (it.bookable !== 'event') loadBusy(bk.placeId);
   const remoteBusy = Array.isArray(busyCache[bk.placeId]) && busyCache[bk.placeId].includes(bk.date);
-  const busy = remoteBusy || Store.all().filter(b => b.placeId && b.placeId === bk.placeId && b.date === bk.date && b.status !== 'cancelled').length > 0;
+  const busy = !bk.svcId && it.bookable !== 'event' && (remoteBusy || Store.all().filter(b => b.placeId && b.placeId === bk.placeId && b.date === bk.date && b.status !== 'cancelled').length > 0);
   const options = bk.svcId ? SERVICES : PLACES.filter(p => p.bookable);
   openSheet(`<div class="in" style="padding-top:8px">
     <h2>Бронирование</h2><p class="muted" style="margin:4px 0 14px">${bk.svcId ? 'Запись на активность' : 'Выберите место отдыха'}</p>
@@ -666,14 +666,32 @@ function renderBooking() {
     if (!bk.name.trim()) return toast('Укажите имя');
     if (!phoneOk(bk.phone)) return toast('Укажите телефон полностью: +7 и 10 цифр');
     const P = pricing();
-    const booking = { id: newBookingId(), placeId: bk.placeId, svcId: bk.svcId, itemName: it.name,
+    const booking = { id: bk.id, placeId: bk.placeId, svcId: bk.svcId, itemName: it.name,
       date: bk.date, guests: bk.guests, pet: bk.pet, late: bk.late, name: bk.name.trim(), phone: bk.phone.trim(), comment: bk.comment.trim(),
       base: P.base, total: P.total, coinsSpent: P.coins, refDiscount: P.refDisc, refBy: P.refDisc ? P.L.me.refBy : null, gift: !!P.gift,
       loyaltyCode: P.L.joined ? P.L.me.code : null, status: 'new', createdAt: new Date().toISOString(), mine: true };
     if (REMOTE) {
       const btn = $('#fSubmit'); btn.disabled = true; btn.textContent = 'Отправляем…';
-      try { await Api.createBooking(booking); }
-      catch { btn.disabled = false; btn.textContent = 'Отправить заявку'; return toast('Не удалось отправить. Проверьте интернет или позвоните: 717-006'); }
+      try {
+        const options = { coins: bk.useCoins, gift: bk.gift, referral: P.L.me.refBy || null };
+        let result = await Api.createBooking(booking, options, booking.total);
+        if (!result.saved) {
+          if (!confirm('С учётом текущих цен и бонусов итог ' + rub(result.total) + '. Отправить заявку?')) {
+            btn.disabled = false; btn.textContent = 'Отправить заявку'; return;
+          }
+          result = await Api.createBooking(booking, options, result.total);
+          if (!result.saved) throw new Error('PRICE_CHANGED');
+        }
+        Object.assign(booking, fromRow(result.booking));
+      } catch (error) {
+        btn.disabled = false;
+        btn.textContent = 'Отправить заявку';
+        if (error.message.includes('SLOT_FULL') && booking.placeId) {
+          delete busyCache[booking.placeId];
+          loadBusy(booking.placeId);
+        }
+        return toast(bookingError(error) || 'Не удалось отправить. Проверьте интернет или позвоните: 717-006');
+      }
       delete busyCache[booking.placeId];
     }
     Store.add(booking);
@@ -688,7 +706,12 @@ const busyCache = {};
 function loadBusy(pid) {
   if (!REMOTE || !pid || busyCache[pid]) return;
   busyCache[pid] = 'loading';
-  Api.busyDates(pid).then(d => { busyCache[pid] = d || []; if ($('#sheet').classList.contains('on') && bk?.placeId === pid) renderBooking(); })
+  Api.busyDates(pid).then(d => {
+    busyCache[pid] = d || [];
+    if (!$('#sheet').classList.contains('on') || bk?.placeId !== pid || !$('#fName') || $('#fSubmit').disabled) return;
+    bk.name = $('#fName').value; bk.phone = $('#fPhone').value; bk.comment = $('#fComment').value;
+    renderBooking();
+  })
     .catch(() => { delete busyCache[pid]; });
 }
 async function syncRemote() {
@@ -700,6 +723,7 @@ async function syncRemote() {
       st.forEach(s => { const b = mine.find(x => x.id === s.id); if (b && b.status !== s.status) Store.update(s.id, { status: s.status }); });
     }
     const me = Loyalty.get();
+    if (me.joinedAt && !me.memberRegistered) me.code = await Api.member(me.phone);
     if (me.code) Loyalty.set({ refCount: await Api.refRewards(me.code), refCheckedAt: todayISO() });
     if ($('#screen-profile').classList.contains('active')) renderMyBookings();
     if ($('#screen-bonus').classList.contains('active')) renderBonus();
@@ -713,16 +737,21 @@ function renderMyBookings() {
   $('#myBookings').innerHTML = list.length ? list.map(b => {
     const st = STATUSES.find(s => s.id === b.status);
     return `<div class="card"><div class="bk-h"><div><h3>${esc(b.itemName)}</h3><div class="muted">${fmtDate(b.date)} · ${b.guests} чел.</div></div><span class="st" style="background:${st.color}">${st.label.replace(/ы$/, 'а').replace('Новые', 'Новая')}</span></div>
-      <div class="total" style="padding-top:10px"><span class="muted">№ ${shortId(b.id)}</span><b style="font-size:18px">${rub(b.total)}</b></div>
-      ${b.status === 'new' || b.status === 'confirmed' ? `<button class="cta ghost" style="margin-top:8px;padding:10px" onclick="cancelMine('${b.id}')">Отменить бронь</button>` : ''}</div>`;
+      <div class="total" style="padding-top:10px"><span class="muted">№ ${esc(shortId(b.id))}</span><b style="font-size:18px">${rub(b.total)}</b></div>
+      ${b.status === 'new' || b.status === 'confirmed' ? `<button class="cta ghost" style="margin-top:8px;padding:10px" data-cancel="${esc(b.id)}">Отменить бронь</button>` : ''}</div>`;
   }).join('') : `<div class="empty"><div>🌲</div>Пока нет бронирований<button class="cta" data-go="book" style="margin-top:14px">Забронировать</button></div>`;
 }
+$('#myBookings').addEventListener('click', e => {
+  const button = e.target.closest('[data-cancel]');
+  if (button) cancelMine(button.dataset.cancel);
+});
 async function cancelMine(id) {
   const b = Store.all().find(x => x.id === id);
   const days = (new Date(b.date) - new Date(todayISO())) / 864e5;
   const msg = days < 10 && b.placeId ? 'До заезда меньше 10 суток — по правилам предоплата не возвращается. Отменить?' : 'Отменить бронь?';
   if (!confirm(msg)) return;
   if (REMOTE) { try { await Api.cancel(id); } catch { return toast('Не удалось отменить. Позвоните: 717-006'); } }
+  delete busyCache[b.placeId];
   Store.update(id, { status: 'cancelled' }); renderMyBookings(); toast('Бронь отменена');
 }
 
@@ -744,11 +773,15 @@ function renderBonus() {
         <button class="cta" id="joinBtn">Вступить и получить ${LOYALTY.welcome} шишек</button>
       </div>
       ${howItWorks()}`;
-    $('#joinBtn').onclick = () => {
+    $('#joinBtn').onclick = async () => {
       const name = $('#jName').value.trim(), phone = $('#jPhone').value.trim();
       if (!name) return toast('Укажите имя');
       if (!phoneOk(phone)) return toast('Укажите телефон полностью: +7 и 10 цифр');
-      const code = refCodeFromPhone(phone);
+      let code = refCodeFromPhone(phone);
+      if (REMOTE) {
+        try { code = await Api.member(phone); }
+        catch (error) { return toast(bookingError(error) || 'Не удалось зарегистрировать карту. Попробуйте ещё раз.'); }
+      }
       if (S.me.refBy === code) Loyalty.set({ refBy: null }); // нельзя пригласить самого себя
       Loyalty.set({ name, phone, bday: $('#jBday').value || null, code, joinedAt: new Date().toISOString() });
       toast(`Добро пожаловать! +${LOYALTY.welcome} шишек`); renderBonus(); updatePromo();
