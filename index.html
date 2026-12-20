@@ -197,10 +197,14 @@ ul.rules li{margin-bottom:6px}
 .svc h3{font-size:14px;font-weight:700;line-height:1.25}
 .svc .pr{font-size:13px;margin-top:4px;color:var(--muted)}
 .admin-link{display:block;text-align:center;margin:18px 0 4px;font-size:13px;color:var(--muted)}
+#outage{background:#fff2cf;color:#4b3712;padding:10px 14px;font-size:14px;line-height:1.4}
+#outage a,#callHelp a{color:inherit;font-weight:700;text-decoration:underline}
+#callHelp{margin:10px 0;color:var(--brand-d)}
 </style>
 </head>
 <body>
 <div class="app" id="app">
+  <div id="outage" role="status" hidden>Нет связи с сервером. Цены могут устареть. Бронь по телефону <a href="tel:+79128617006">+7 912 861-70-06</a></div>
 
   <!-- ГЛАВНАЯ -->
   <section class="screen active" id="screen-home">
@@ -309,7 +313,7 @@ ul.rules li{margin-bottom:6px}
   <div class="toast" id="toast"></div>
 </div>
 
-<script src="data.js?v=9"></script>
+<script src="data.js?v=10"></script>
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -583,10 +587,18 @@ function openRules() {
 let bk;
 function openBooking(target) {
   const first = PLACES.find(p => p.bookable);
+  if (offline || !first || (target && !target.startsWith('svc:') && !placeById(target))) {
+    openSheet(`<div class="in" id="callHelp"><h2>Бронь по телефону</h2>
+      <p>Уточните цену и свободные даты у администратора.</p>
+      <a class="cta ghost" href="tel:${PARK.phoneRaw}">+7 912 861-70-06</a></div>`);
+    refreshCatalog();
+    return;
+  }
   let placeId = first.id, svcId = null;
   if (target?.startsWith('svc:')) { svcId = target.slice(4); placeId = null; }
   else if (target) placeId = target;
   const me = Loyalty.get();
+  if (REMOTE) for (const id of Object.keys(busyCache)) delete busyCache[id];
   bk = { id: newBookingId(), placeId, svcId, date: todayISO(), guests: 2, pet: false, late: false, name: me.name || '', phone: me.phone || '', comment: '', useCoins: false, gift: false };
   renderBooking();
 }
@@ -619,7 +631,9 @@ function renderBooking() {
   const perPerson = bk.svcId || it.bookable === 'event';
   const maxG = isHouse ? 8 : it.cat === 'gazebo' && it.id !== 'gaz12' ? 4 : 30;
   bk.guests = Math.min(bk.guests, maxG);
-  if (it.bookable !== 'event') loadBusy(bk.placeId);
+  const needsDates = REMOTE && bk.placeId && it.bookable !== 'event';
+  if (needsDates && !offline) loadBusy(bk.placeId);
+  const waiting = needsDates && !Array.isArray(busyCache[bk.placeId]);
   const remoteBusy = Array.isArray(busyCache[bk.placeId]) && busyCache[bk.placeId].includes(bk.date);
   const busy = !bk.svcId && it.bookable !== 'event' && (remoteBusy || Store.all().filter(b => b.placeId && b.placeId === bk.placeId && b.date === bk.date && b.status !== 'cancelled').length > 0);
   const options = bk.svcId ? SERVICES : PLACES.filter(p => p.bookable);
@@ -650,7 +664,8 @@ function renderBooking() {
       </div>
       <div class="total"><span>Итого${perPerson ? '' : ` · ${esc(it.unit || '')}`}</span><b>${P.base !== P.total ? `<s style="font-size:15px;color:var(--muted);font-weight:600;margin-right:6px">${rub(P.base)}</s>` : ''}${rub(P.total)}</b></div>`;
     })()}
-    <button class="cta" id="fSubmit" ${busy ? 'disabled style="opacity:.5"' : ''}>Отправить заявку</button>
+    <button class="cta" id="fSubmit" ${busy || waiting || offline ? 'disabled style="opacity:.5"' : ''}>${waiting ? 'Проверяем даты…' : 'Отправить заявку'}</button>
+    <p id="formHelp" ${offline ? '' : 'hidden'}>Связь прервана. <a href="tel:${PARK.phoneRaw}">Позвонить администратору</a></p>
     <p class="muted" style="text-align:center;margin-top:10px">Администратор подтвердит бронь по телефону. Оплата — на месте или по ссылке.</p>
   </div>`);
   const sync = () => { bk.name = $('#fName').value; bk.phone = $('#fPhone').value; bk.comment = $('#fComment').value; };
@@ -671,26 +686,30 @@ function renderBooking() {
       base: P.base, total: P.total, coinsSpent: P.coins, refDiscount: P.refDisc, refBy: P.refDisc ? P.L.me.refBy : null, gift: !!P.gift,
       loyaltyCode: P.L.joined ? P.L.me.code : null, status: 'new', createdAt: new Date().toISOString(), mine: true };
     if (REMOTE) {
-      const btn = $('#fSubmit'); btn.disabled = true; btn.textContent = 'Отправляем…';
+      const btn = $('#fSubmit'); btn.disabled = true; btn.dataset.sending = '1'; btn.textContent = 'Отправляем…';
       try {
         const options = { coins: bk.useCoins, gift: bk.gift, referral: P.L.me.refBy || null };
         let result = await Api.createBooking(booking, options, booking.total);
         if (!result.saved) {
           if (!confirm('С учётом текущих цен и бонусов итог ' + rub(result.total) + '. Отправить заявку?')) {
-            btn.disabled = false; btn.textContent = 'Отправить заявку'; return;
+            delete btn.dataset.sending; btn.disabled = offline; btn.textContent = 'Отправить заявку'; return;
           }
           result = await Api.createBooking(booking, options, result.total);
           if (!result.saved) throw new Error('PRICE_CHANGED');
         }
         Object.assign(booking, fromRow(result.booking));
       } catch (error) {
-        btn.disabled = false;
+        delete btn.dataset.sending; btn.disabled = offline;
         btn.textContent = 'Отправить заявку';
         if (error.message.includes('SLOT_FULL') && booking.placeId) {
           delete busyCache[booking.placeId];
           loadBusy(booking.placeId);
         }
-        return toast(bookingError(error) || 'Не удалось отправить. Проверьте интернет или позвоните: 717-006');
+        if (!bookingError(error)) {
+          disconnected();
+          return toast('Ответ не получен. Уточните статус заявки по телефону 717-006 перед повтором.');
+        }
+        return toast(bookingError(error));
       }
       delete busyCache[booking.placeId];
     }
@@ -702,17 +721,85 @@ function renderBooking() {
 }
 
 /* ---------- синхронизация с базой ---------- */
-const busyCache = {};
+const busyCache = Object.create(null);
+let offline = false, refreshing = false, retryTimer, generation = 0;
+const banner = $('#outage');
+function positionScreens() {
+  $$('.screen').forEach(el => el.style.top = banner.offsetHeight + 'px');
+}
+new ResizeObserver(positionScreens).observe(banner);
+function disconnected() {
+  offline = true;
+  generation++;
+  banner.hidden = false;
+  for (const id of Object.keys(busyCache)) delete busyCache[id];
+  if ($('#fSubmit')) {
+    $('#fSubmit').disabled = true;
+    $('#formHelp').hidden = false;
+  }
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(refreshCatalog, 30000);
+}
+function updateForm() {
+  if (!$('#sheet').classList.contains('on') || !$('#fName') || $('#fSubmit').dataset.sending) return;
+  if (!bookItem()) { closeSheet(); toast('Объект больше недоступен'); return; }
+  const scroll = $('#sheet').scrollTop;
+  const focus = document.activeElement?.id;
+  bk.name = $('#fName').value; bk.phone = $('#fPhone').value; bk.comment = $('#fComment').value;
+  renderBooking();
+  $('#sheet').scrollTop = scroll;
+  if (focus) document.getElementById(focus)?.focus({preventScroll:true});
+}
 function loadBusy(pid) {
   if (!REMOTE || !pid || busyCache[pid]) return;
+  const version = generation;
   busyCache[pid] = 'loading';
   Api.busyDates(pid).then(d => {
-    busyCache[pid] = d || [];
-    if (!$('#sheet').classList.contains('on') || bk?.placeId !== pid || !$('#fName') || $('#fSubmit').disabled) return;
-    bk.name = $('#fName').value; bk.phone = $('#fPhone').value; bk.comment = $('#fComment').value;
-    renderBooking();
-  })
-    .catch(() => { delete busyCache[pid]; });
+    if (version !== generation) return;
+    if (!Array.isArray(d)) throw new Error('Invalid calendar');
+    busyCache[pid] = d;
+    if (bk?.placeId === pid) updateForm();
+  }).catch(() => { if (version === generation) disconnected(); });
+}
+function displayCatalog(list) {
+  applyPlaces(list); renderStay(); renderList(); drawPlaceMarks();
+}
+async function refreshCatalog() {
+  if (!REMOTE || refreshing) return;
+  refreshing = true;
+  const version = generation;
+  try {
+    const list = await Api.places();
+    if (!list.length) throw new Error('Empty catalog');
+    const probe = list.find(p => p.id === bk?.placeId && p.bookable === 'stay')
+      || list.find(p => p.bookable === 'stay');
+    if (offline && probe) {
+      const dates = await Api.busyDates(probe.id);
+      if (!Array.isArray(dates)) throw new Error('Invalid calendar');
+      if (version === generation) busyCache[probe.id] = dates;
+    }
+    if (version !== generation) return;
+    PlacesStore.saveLocal(list);
+    displayCatalog(list);
+    clearTimeout(retryTimer);
+    if (offline) {
+      offline = false;
+      banner.hidden = true;
+      if ($('#callHelp') && $('#sheet').classList.contains('on')) closeSheet();
+      updateForm();
+      syncRemote();
+      EventsStore.load().then(list => { applyEvents(list); renderEventLists(); });
+      toast('Связь восстановлена. Проверьте даты и цену.');
+    }
+  } catch { disconnected(); }
+  finally { refreshing = false; }
+}
+if (REMOTE) {
+  window.addEventListener('offline', disconnected);
+  window.addEventListener('online', refreshCatalog);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && offline) refreshCatalog();
+  });
 }
 async function syncRemote() {
   if (!REMOTE) return;
@@ -860,7 +947,13 @@ function updatePromo() {
 updatePromo();
 syncRemote();
 // объекты карты из базы (админ мог их переставить или добавить)
-PlacesStore.load().then(list => { applyPlaces(list); renderStay(); renderList(); drawPlaceMarks(); }).catch(() => {});
+if (REMOTE) {
+  const saved = PlacesStore.local();
+  if (Array.isArray(saved) && saved.length) {
+    try { displayCatalog(saved); } catch { displayCatalog(DEFAULT_PLACES); }
+  }
+  refreshCatalog();
+} else PlacesStore.load().then(displayCatalog);
 EventsStore.load().then(list => { applyEvents(list); renderEventLists(); }).catch(() => {});
 
 /* ---------- установка на телефон ---------- */

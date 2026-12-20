@@ -218,7 +218,9 @@ const Api = {
     const headers = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
     if (s) headers.Authorization = 'Bearer ' + s.access_token; // без сессии запрос идёт от имени anon по ключу apikey
     if (prefer) headers.Prefer = prefer;
-    const r = await fetch(SUPABASE_URL + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetch(SUPABASE_URL + path, { method, headers,
+      signal: !auth && typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
+      body: body ? JSON.stringify(body) : undefined });
     if (!r.ok) throw new Error((await r.text()) || r.statusText);
     return r.status === 204 ? null : r.json().catch(() => null);
   },
@@ -421,7 +423,14 @@ const EventsStore = {
   // all = true — вместе с черновиками (для админки)
   async load(all = false) {
     let saved = [];
-    if (REMOTE) { try { saved = await Api.events(all); } catch {} }
+    if (REMOTE) {
+      try {
+        saved = await Api.events(all);
+        if (!all) this.saveLocal(saved);
+      } catch {
+        if (!all) saved = this.local() || [];
+      }
+    }
     else saved = this.local() || [];
     const byId = new Map(DEFAULT_EVENTS.map(e => [e.id, { ...e }]));
     for (const e of saved) byId.set(e.id, e);

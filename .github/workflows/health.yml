@@ -7,6 +7,7 @@ on:
     branches: [main]
 permissions:
   contents: read
+  issues: write
 jobs:
   monitor:
     runs-on: ubuntu-latest
@@ -16,15 +17,18 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/health.py
-      - if: failure()
+      - name: Track outages in GitHub Issues
+        if: always() && !cancelled() && github.ref == 'refs/heads/main'
         env:
-          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
         run: |
-          if [[ -z "$BOT" || -z "$CHAT" ]]; then
-            echo "::warning::Telegram is not configured"
-            exit 1
+          set -eu
+          title="Яг-Морт — сбой автоматической проверки"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          issue=$(gh issue list --author 'app/github-actions' --state open --json number,title --jq '.[] | select(.title=="Яг-Морт — сбой автоматической проверки") | .number')
+          if [[ "$STATUS" == failure && -z "$issue" ]]; then
+            gh issue create --title "$title" --body "Не прошла проверка сайта, каталога или календаря. $run"
+          elif [[ "$STATUS" == success && -n "$issue" ]]; then
+            gh issue close "$issue" --comment "Проверка снова проходит. $run"
           fi
-          curl -fsS --max-time 15 -o /dev/null --data-urlencode "chat_id=$CHAT" \
-            --data-urlencode "text=Яг-Морт — сбой проверки сайта, каталога или календаря. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            "https://api.telegram.org/bot$BOT/sendMessage"
