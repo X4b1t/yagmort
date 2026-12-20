@@ -1,0 +1,34 @@
+name: Park health
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  issues: write
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/health.py
+      - name: Track outages in GitHub Issues
+        if: always() && !cancelled() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
+        run: |
+          set -eu
+          title="Яг-Морт — сбой автоматической проверки"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          issue=$(gh issue list --author 'app/github-actions' --state open --json number,title --jq '.[] | select(.title=="Яг-Морт — сбой автоматической проверки") | .number')
+          if [[ "$STATUS" == failure && -z "$issue" ]]; then
+            gh issue create --title "$title" --body "Не прошла проверка сайта, каталога или календаря. $run"
+          elif [[ "$STATUS" == success && -n "$issue" ]]; then
+            gh issue close "$issue" --comment "Проверка снова проходит. $run"
+          fi
