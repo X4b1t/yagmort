@@ -200,6 +200,10 @@ ul.rules li{margin-bottom:6px}
 #outage{background:#fff2cf;color:#4b3712;padding:10px 14px;font-size:14px;line-height:1.4}
 #outage a,#callHelp a{color:inherit;font-weight:700;text-decoration:underline}
 #callHelp{margin:10px 0;color:var(--brand-d)}
+#evList{align-items:flex-start}
+.tile[data-svc] .ph[style*="img/vk-"],.sheet .cover[style*="img/vk-"]{height:auto;aspect-ratio:1}
+[data-svc] .ph[style*="img/vk-"] .tag{display:none}
+.sheet .offer-copy{white-space:pre-line;margin:12px 0 18px}
 </style>
 </head>
 <body>
@@ -313,7 +317,7 @@ ul.rules li{margin-bottom:6px}
   <div class="toast" id="toast"></div>
 </div>
 
-<script src="data.js?v=11"></script>
+<script src="data.js?v=12"></script>
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -369,7 +373,13 @@ renderStay();
 const svcPerPerson = s => !['Программа', 'Акция'].includes(s.tag);
 const contactOnly = item => REMOTE && (item.contactOnly || (item.cat === 'house' && !catalogReady));
 const byRequest = s => s.price == null || (s.id === 'events' && s.price === 0);
-const svcPrice = s => byRequest(s) ? '<b>по договорённости</b>' : `<b>${rub(s.price)}</b>${s.oldPrice ? `<s>${rub(s.oldPrice)}</s>` : ''}`;
+const offerTerms = {
+  holidays: '2–8 января. Цена за домик в сутки. Точную стоимость подтвердит администратор.',
+  'bath-pair': 'Только пн–чт. Для двоих, можно с ребёнком. Предоплата 50%, остаток при заезде.',
+  'quiet-day': 'Предоплата 50%. Отмена по договорённости.'
+};
+const offerAmount = s => (s.id === 'holidays' ? 'от ' : '') + rub(s.price);
+const svcPrice = s => byRequest(s) ? '<b>по договорённости</b>' : `<b>${offerAmount(s)}</b>${s.oldPrice ? `<s>${rub(s.oldPrice)}</s>` : ''}`;
 function renderEventLists() {
   $('#evList').innerHTML = SERVICES.map(s => tileHTML(`data-svc="${s.id}"`, s.img || 'img/cover.jpg', s.name, s.tag, (s.when ? esc(s.when) + ' · ' : '') + svcPrice(s))).join('');
   $('#svcGrid').innerHTML = SERVICES.map(s => `<button class="svc" data-svc="${s.id}"><div class="ph" style="background-image:url('${esc(s.img || 'img/cover.jpg')}')"><span class="tag">${esc(s.tag)}</span></div><div class="bd"><h3>${esc(s.name)}</h3>${s.when ? `<div class="pr">🗓 ${esc(s.when)}</div>` : ''}<div class="pr">${svcPrice(s)}</div></div></button>`).join('');
@@ -563,9 +573,9 @@ function openService(id) {
   const s = serviceById(id);
   openSheet(`<div class="cover" style="background-image:url('${esc(s.img || 'img/cover.jpg')}')"></div><div class="in">
     <h2>${esc(s.name)}</h2>
-    <div class="price">${byRequest(s) ? '<b>Цена по договорённости</b>' : `<b>${rub(s.price)}</b>${s.oldPrice ? ` <s>${rub(s.oldPrice)}</s>` : ''}${s.price ? (svcPerPerson(s) ? ' / человек' : ' / за всё') : ''}`}</div>
+    <div class="price">${byRequest(s) ? '<b>Цена по договорённости</b>' : `<b>${offerAmount(s)}</b>${s.oldPrice ? ` <s>${rub(s.oldPrice)}</s>` : ''}${s.price ? (s.id === 'holidays' ? ' / сутки за домик' : s.id === 'quiet-day' ? ' / заезд' : svcPerPerson(s) ? ' / человек' : ' / за всё') : ''}`}</div>
     ${s.when ? `<p style="font-weight:700;margin-bottom:8px">🗓 ${esc(s.when)}</p>` : ''}
-    <p>${esc(s.desc)}</p>
+    <p class="offer-copy">${esc(s.desc)}</p>
     ${byRequest(s) ? `<a class="cta" href="tel:${PARK.phoneRaw}">Обсудить с администратором</a>` : `<button class="cta" data-book="svc:${s.id}">Забронировать</button>`}
     ${s.id === 'holidays' ? '<a class="cta ghost" href="https://vk.ru/market/product/kanikuly-v-lesu-213809195-14259084" target="_blank" rel="noopener">Карточка в ВК</a>' : ''}
     <a class="cta ghost" href="${PARK.vkMessages}" target="_blank" rel="noopener">Уточнить в сообщениях ВК</a>
@@ -652,7 +662,7 @@ function renderBooking() {
   const options = bk.svcId ? SERVICES.filter(s => !byRequest(s) && !contactOnly(s)) : PLACES.filter(p => p.bookable && !contactOnly(p));
   openSheet(`<div class="in" style="padding-top:8px">
     <h2>Бронирование</h2><p class="muted" style="margin:4px 0 14px">${bk.svcId ? 'Запись на активность' : 'Выберите место отдыха'}</p>
-    <div class="picker">${options.map(o => `<button class="${(bk.svcId ? o.id === bk.svcId : o.id === bk.placeId) ? 'on' : ''}" data-pick="${o.id}"><b>${esc(o.name)}</b>${rub(o.price)}</button>`).join('')}</div>
+    <div class="picker">${options.map(o => `<button class="${(bk.svcId ? o.id === bk.svcId : o.id === bk.placeId) ? 'on' : ''}" data-pick="${o.id}"><b>${esc(o.name)}</b>${bk.svcId ? offerAmount(o) : rub(o.price)}</button>`).join('')}</div>
     <div class="grid2">
       <div class="field"><label>Дата</label><input type="date" id="fDate" min="${todayISO()}" value="${bk.date}"></div>
       <div class="field"><label>${perPerson ? 'Участников' : 'Гостей'}</label><div class="stepper"><span id="gN">${bk.guests}</span><span><button data-g="-1">−</button> <button data-g="1">+</button></span></div></div>
@@ -675,11 +685,11 @@ function renderBooking() {
         ${P.base !== P.total ? `<div style="padding-top:8px">${P.gift ? `<div class="disc"><span>Подарок за ${LOYALTY.stampsForGift} визитов</span><span>−${rub(P.gift)}</span></div>` : ''}${P.refDisc ? `<div class="disc"><span>Скидка от друга</span><span>−${rub(P.refDisc)}</span></div>` : ''}${P.coins ? `<div class="disc"><span>Шишками</span><span>−${P.coins} 🌰</span></div>` : ''}</div>` : ''}
         ${L.joined && P.total ? `<p class="muted" style="padding-top:8px">После визита начислим +${earn} 🌰${isWeekday(bk.date) ? ' — в будни шишки ×2!' : ' · в пн–чт было бы ×2'}</p>` : ''}
       </div>
-      <div class="total"><span>Итого${perPerson ? '' : ` · ${esc(it.unit || '')}`}</span><b>${P.base !== P.total ? `<s style="font-size:15px;color:var(--muted);font-weight:600;margin-right:6px">${rub(P.base)}</s>` : ''}${rub(P.total)}</b></div>`;
+      <div class="total"><span>${bk.svcId === 'holidays' ? 'Предварительно' : 'Итого'}${perPerson ? '' : ` · ${esc(it.unit || '')}`}</span><b>${P.base !== P.total ? `<s style="font-size:15px;color:var(--muted);font-weight:600;margin-right:6px">${rub(P.base)}</s>` : ''}${rub(P.total)}</b></div>`;
     })()}
     <button class="cta" id="fSubmit" ${busy || waiting || offline ? 'disabled style="opacity:.5"' : ''}>${waiting ? 'Проверяем даты…' : 'Отправить заявку'}</button>
     <p id="formHelp" ${offline ? '' : 'hidden'}>Связь прервана. <a href="tel:${PARK.phoneRaw}">Позвонить администратору</a></p>
-    <p class="muted" style="text-align:center;margin-top:10px">Администратор подтвердит бронь по телефону. Оплата — на месте или по ссылке.</p>
+    <p class="muted" style="text-align:center;margin-top:10px">${esc(offerTerms[bk.svcId] || 'Администратор подтвердит бронь по телефону. Оплата — на месте или по ссылке.')}</p>
   </div>`);
   const sync = () => { bk.name = $('#fName').value; bk.phone = $('#fPhone').value; bk.comment = $('#fComment').value; };
   $$('[data-pick]').forEach(b => b.onclick = () => { sync(); bk.svcId ? bk.svcId = b.dataset.pick : bk.placeId = b.dataset.pick; renderBooking(); });
