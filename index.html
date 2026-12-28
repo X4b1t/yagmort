@@ -274,7 +274,7 @@ ul.rules li{margin-bottom:6px}
 
   <!-- АКТИВНОСТИ -->
   <section class="screen" id="screen-services">
-    <div class="page-h"><h1>Активности</h1><p>Квесты, прогулки, прокат и праздники в парке</p></div>
+    <div class="page-h"><h1>Активности</h1><p>Программы отдыха, праздники, квесты и прокат</p></div>
     <div class="sec" style="padding-top:12px"><div class="svc-grid" id="svcGrid"></div></div>
   </section>
 
@@ -313,7 +313,7 @@ ul.rules li{margin-bottom:6px}
   <div class="toast" id="toast"></div>
 </div>
 
-<script src="data.js?v=10"></script>
+<script src="data.js?v=11"></script>
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -367,7 +367,9 @@ function renderStay() {
 renderStay();
 // цена «за группу» у программ и акций, у остальных — за человека
 const svcPerPerson = s => !['Программа', 'Акция'].includes(s.tag);
-const svcPrice = s => s.price == null ? '<b>по запросу</b>' : `<b>${rub(s.price)}</b>${s.oldPrice ? `<s>${rub(s.oldPrice)}</s>` : ''}`;
+const contactOnly = item => REMOTE && (item.contactOnly || (item.cat === 'house' && !catalogReady));
+const byRequest = s => s.price == null || (s.id === 'events' && s.price === 0);
+const svcPrice = s => byRequest(s) ? '<b>по договорённости</b>' : `<b>${rub(s.price)}</b>${s.oldPrice ? `<s>${rub(s.oldPrice)}</s>` : ''}`;
 function renderEventLists() {
   $('#evList').innerHTML = SERVICES.map(s => tileHTML(`data-svc="${s.id}"`, s.img || 'img/cover.jpg', s.name, s.tag, (s.when ? esc(s.when) + ' · ' : '') + svcPrice(s))).join('');
   $('#svcGrid').innerHTML = SERVICES.map(s => `<button class="svc" data-svc="${s.id}"><div class="ph" style="background-image:url('${esc(s.img || 'img/cover.jpg')}')"><span class="tag">${esc(s.tag)}</span></div><div class="bd"><h3>${esc(s.name)}</h3>${s.when ? `<div class="pr">🗓 ${esc(s.when)}</div>` : ''}<div class="pr">${svcPrice(s)}</div></div></button>`).join('');
@@ -561,10 +563,11 @@ function openService(id) {
   const s = serviceById(id);
   openSheet(`<div class="cover" style="background-image:url('${esc(s.img || 'img/cover.jpg')}')"></div><div class="in">
     <h2>${esc(s.name)}</h2>
-    <div class="price">${s.price == null ? '<b>Цена по запросу</b>' : `<b>${rub(s.price)}</b>${s.oldPrice ? ` <s>${rub(s.oldPrice)}</s>` : ''}${s.price ? (svcPerPerson(s) ? ' / человек' : ' / за всё') : ''}`}</div>
+    <div class="price">${byRequest(s) ? '<b>Цена по договорённости</b>' : `<b>${rub(s.price)}</b>${s.oldPrice ? ` <s>${rub(s.oldPrice)}</s>` : ''}${s.price ? (svcPerPerson(s) ? ' / человек' : ' / за всё') : ''}`}</div>
     ${s.when ? `<p style="font-weight:700;margin-bottom:8px">🗓 ${esc(s.when)}</p>` : ''}
     <p>${esc(s.desc)}</p>
-    <button class="cta" data-book="svc:${s.id}">Записаться</button>
+    ${byRequest(s) ? `<a class="cta" href="tel:${PARK.phoneRaw}">Обсудить с администратором</a>` : `<button class="cta" data-book="svc:${s.id}">Забронировать</button>`}
+    ${s.id === 'holidays' ? '<a class="cta ghost" href="https://vk.ru/market/product/kanikuly-v-lesu-213809195-14259084" target="_blank" rel="noopener">Карточка в ВК</a>' : ''}
     <a class="cta ghost" href="${PARK.vkMessages}" target="_blank" rel="noopener">Уточнить в сообщениях ВК</a>
   </div>`);
 }
@@ -585,8 +588,18 @@ function openRules() {
 
 /* ---------- бронирование ---------- */
 let bk;
+let catalogReady = !REMOTE;
 function openBooking(target) {
   const first = PLACES.find(p => p.bookable);
+  const selected = target?.startsWith('svc:') ? serviceById(target.slice(4)) : target ? placeById(target) : first;
+  if (selected && contactOnly(selected)) {
+    openSheet(`<div class="in"><h2>${esc(selected.name)}</h2>
+      <div class="price">${svcPrice(selected)}</div>
+      <p>Чтобы забронировать, сообщите администратору дату и число гостей.</p>
+      <a class="cta" href="${PARK.vkMessages}" target="_blank" rel="noopener">Написать в ВК</a>
+      <a class="cta ghost" href="tel:${PARK.phoneRaw}">+7 912 861-70-06</a></div>`);
+    return;
+  }
   if (offline || !first || (target && !target.startsWith('svc:') && !placeById(target))) {
     openSheet(`<div class="in" id="callHelp"><h2>Бронь по телефону</h2>
       <p>Уточните цену и свободные даты у администратора.</p>
@@ -636,7 +649,7 @@ function renderBooking() {
   const waiting = needsDates && !Array.isArray(busyCache[bk.placeId]);
   const remoteBusy = Array.isArray(busyCache[bk.placeId]) && busyCache[bk.placeId].includes(bk.date);
   const busy = !bk.svcId && it.bookable !== 'event' && (remoteBusy || Store.all().filter(b => b.placeId && b.placeId === bk.placeId && b.date === bk.date && b.status !== 'cancelled').length > 0);
-  const options = bk.svcId ? SERVICES : PLACES.filter(p => p.bookable);
+  const options = bk.svcId ? SERVICES.filter(s => !byRequest(s) && !contactOnly(s)) : PLACES.filter(p => p.bookable && !contactOnly(p));
   openSheet(`<div class="in" style="padding-top:8px">
     <h2>Бронирование</h2><p class="muted" style="margin:4px 0 14px">${bk.svcId ? 'Запись на активность' : 'Выберите место отдыха'}</p>
     <div class="picker">${options.map(o => `<button class="${(bk.svcId ? o.id === bk.svcId : o.id === bk.placeId) ? 'on' : ''}" data-pick="${o.id}"><b>${esc(o.name)}</b>${rub(o.price)}</button>`).join('')}</div>
@@ -779,6 +792,7 @@ async function refreshCatalog() {
       if (version === generation) busyCache[probe.id] = dates;
     }
     if (version !== generation) return;
+    catalogReady = true;
     PlacesStore.saveLocal(list);
     displayCatalog(list);
     clearTimeout(retryTimer);

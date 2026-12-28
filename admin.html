@@ -232,7 +232,7 @@ form[hidden]{display:none!important}
   </div>
 </main>
 
-<script src="data.js?v=9"></script>
+<script src="data.js?v=11"></script>
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -572,7 +572,7 @@ async function renderEvents() {
         <span class="st" style="background:${e.published ? 'var(--brand-d)' : '#64748b'}">${e.published ? '👁 Видят гости' : '🔒 Только админ'}</span></div>
       <div class="bd">
         <h3>${esc(e.name)}</h3>
-        <div class="meta">${e.when ? '🗓 ' + esc(e.when) + ' · ' : ''}<b>${e.price != null ? (rub(e.price) || '0 ₽') : 'цена по запросу'}</b>${e.oldPrice ? `<s>${rub(e.oldPrice)}</s>` : ''}</div>
+        <div class="meta">${e.when ? '🗓 ' + esc(e.when) + ' · ' : ''}<b>${e.id === "events" && !e.price ? "по договорённости" : e.price != null ? (rub(e.price) || '0 ₽') : 'по договорённости'}</b>${e.oldPrice ? `<s>${rub(e.oldPrice)}</s>` : ''}</div>
         <div class="ds">${esc(e.desc)}</div>
         ${e.pitch ? `<div class="pitch">💡 <b>Почему стоит:</b> ${esc(e.pitch)}</div>` : ''}
         <div class="act">

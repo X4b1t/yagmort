@@ -42,13 +42,13 @@ const CATS = {
 
 // Позиции на карте ориентировочные — поправьте координаты под реальную схему парка
 const PLACES = [
-  { id: 'house1', cat: 'house', icon: 'img/cut/house.png', name: 'Домик «Сосна»', img: 'img/house.jpg', price: 5000, unit: 'сутки (11:00–10:00)', bookable: 'stay', coords: [61.6671, 50.9897],
+  { id: 'house1', cat: 'house', icon: 'img/cut/house.png', name: 'Домик «Сосна»', img: 'img/house.jpg', price: 6000, unit: 'сутки (11:00–10:00)', bookable: 'stay', coords: [61.6671, 50.9897],
     desc: 'Домик с панорамным окном на лес. Ванная комната, раскладной диван, обеденная зона, мангальная зона, садовая мебель, парковка на 2–3 машины.',
     facts: ['до 4 взрослых (макс. 8, +500 ₽ за каждого сверх 4)', '2 спальных места', 'Уголь и розжиг — за доплату'] },
-  { id: 'house2', cat: 'house', icon: 'img/cut/house.png', name: 'Домик «Ель»', img: 'img/house.jpg', price: 5000, unit: 'сутки (11:00–10:00)', bookable: 'stay', coords: [61.6675, 50.9921],
+  { id: 'house2', cat: 'house', icon: 'img/cut/house.png', name: 'Домик «Ель»', img: 'img/house.jpg', price: 6000, unit: 'сутки (11:00–10:00)', bookable: 'stay', coords: [61.6675, 50.9921],
     desc: 'Уютный домик в сосновом лесу с панорамным окном и мангальной зоной.',
     facts: ['до 4 взрослых (макс. 8)', '2 спальных места', 'Парковка рядом'] },
-  { id: 'house3', cat: 'house', icon: 'img/cut/house.png', name: 'Домик «Кедр»', img: 'img/house.jpg', price: 5000, unit: 'сутки (11:00–10:00)', bookable: 'stay', coords: [61.6668, 50.9941],
+  { id: 'house3', cat: 'house', icon: 'img/cut/house.png', name: 'Домик «Кедр»', img: 'img/house.jpg', price: 6000, unit: 'сутки (11:00–10:00)', bookable: 'stay', coords: [61.6668, 50.9941],
     desc: 'Тихий домик на краю парка — только зелень, тишина и лёгкий ветерок.',
     facts: ['до 4 взрослых (макс. 8)', '2 спальных места', 'Можно с собакой (+500 ₽)'] },
   { id: 'gaz12', cat: 'gazebo', icon: 'img/cut/gazebo.png', name: 'Беседка на 12 человек', img: 'img/gazebo12_big.jpg', price: 5000, unit: 'день (11:00–20:00)', bookable: 'day', coords: [61.6659, 50.9902],
@@ -84,14 +84,22 @@ const PLACES = [
 ];
 
 // Услуги и события — каталог товаров группы
+const VK_OFFERS = [
+  { id: 'holidays', name: 'Каникулы в лесу', img: 'img/cover.jpg', price: 6000, tag: 'Программа', sort: -5, desc: 'Выберите дату семейного отдыха в лесу. Условия программы уточните у администратора.' },
+  { id: 'bath-pair', name: 'Банный вечер вдвоём', img: 'img/banya.jpg', price: 8500, tag: 'Программа', sort: -4, desc: 'Вечер в бане для двоих. Время начала и продолжительность согласуйте с администратором.' },
+  { id: 'corporate', name: 'Корпоративный вечер в Яг-Морте', img: 'img/stage.jpg', price: 12000, tag: 'Программа', sort: -3, desc: 'Вечер в парке для вашей команды. Укажите число участников и пожелания к программе.' },
+  { id: 'quiet-day', name: 'Тихий день в Яг-Морте', img: 'img/house.jpg', price: 7000, oldPrice: 9900, tag: 'Акция', sort: -2, desc: 'Спокойный день в парке. Уточните у администратора, на какие даты действует акция.' },
+  { id: 'birthday', name: 'День рождения в лесу', img: 'img/disco.jpg', price: 12000, tag: 'Программа', sort: -1, desc: 'Отметьте день рождения в парке. В комментарии укажите возраст именинника и пожелания к празднику.' },
+];
 const SERVICES = [
+  ...VK_OFFERS.map(s => ({ ...s, contactOnly: true })),
   { id: 'knight', name: '«Рыцарский день»', img: 'img/knight.jpg', price: 2000, tag: 'Событие', desc: 'Тематический день в парке: рыцарские испытания и игры для всей семьи.' },
   { id: 'trail',  name: 'Тропа Яг-Морта',   img: 'img/trail.jpg',  price: 1500, tag: 'Прогулка', desc: 'Лесная тропа с легендами о Яг-Морте. Рейтинг 5,0.' },
   { id: 'quest',  name: 'Командный Хогвардс-квест', img: 'img/quest.jpg', price: 1200, oldPrice: 1500, tag: 'Квест', desc: 'Командный квест в волшебной тематике для детей и взрослых.' },
   { id: 'disco',  name: 'Пикник в лесу: детская дискотека', img: 'img/disco.jpg', price: 500, tag: 'Дети', desc: 'Танцы, игры и пикник на свежем воздухе.' },
   { id: 'bike',   name: 'Прокат велосипеда', img: 'img/bike.jpg', price: 500, tag: 'Прокат', desc: 'Покатайтесь по лесным дорожкам парка.' },
   { id: 'badm',   name: 'Прокат бадминтона', img: 'img/badminton.jpg', price: 300, tag: 'Прокат', desc: 'Ракетки и воланы для игры на поляне.' },
-  { id: 'events', name: 'Тематические мероприятия', img: 'img/events.jpg', price: 0, tag: 'Событие', desc: 'Праздники в парке — следите за анонсами в группе.' },
+  { id: 'events', name: 'Тематические мероприятия', img: 'img/events.jpg', price: null, tag: 'Событие', desc: 'Праздники в парке — следите за анонсами в группе.' },
 ];
 
 const EXTRAS = {
@@ -284,13 +292,17 @@ const Api = {
 const DEFAULT_PLACES = PLACES.map(p => ({ ...p, coords: [...p.coords], facts: [...p.facts] }));
 const placeToRow = (p, i = 0) => ({ id: p.id, cat: p.cat, name: p.name, img: p.img || null, icon: p.icon || null, price: p.price ?? null, unit: p.unit || null,
   bookable: p.bookable || null, lat: p.coords[0], lng: p.coords[1], descr: p.desc || '', facts: p.facts || [], sort: p.sort ?? i, active: p.active !== false });
-const placeFromRow = r => ({ id: r.id, cat: r.cat, name: r.name, img: r.img, icon: r.icon, price: r.price, unit: r.unit || '', bookable: r.bookable,
+// До синхронизации нового тарифа принимаем заявки на домики через администратора.
+const previousRate = r => /^house[123]$/.test(r.id) && r.price === 5000
+  && Date.parse(r.updated_at) < Date.UTC(2026, 11, 28);
+const placeFromRow = (r, pending = false) => ({ id: r.id, cat: r.cat, name: r.name, img: r.img, icon: r.icon,
+  contactOnly: pending, price: pending ? 6000 : r.price, unit: r.unit || '', bookable: r.bookable,
   coords: [r.lat, r.lng], desc: r.descr || '', facts: r.facts || [], sort: r.sort, active: r.active });
 
 Object.assign(Api, {
   async places(all = false) {
     const q = '/rest/v1/places?select=*&order=sort.asc' + (all ? '' : '&active=eq.true');
-    return (await this.req(q, { auth: all })).filter(r => !isEventRow(r)).map(placeFromRow);
+    return (await this.req(q, { auth: all })).filter(r => !isEventRow(r)).map(r => placeFromRow(r, !all && previousRate(r)));
   },
   savePlace(p) { return this.req('/rest/v1/places?on_conflict=id', { method: 'POST', body: placeToRow(p), auth: true, prefer: 'resolution=merge-duplicates,return=minimal' }); },
   movePlace(id, coords) { return this.req('/rest/v1/places?id=eq.' + encodeURIComponent(id), { method: 'PATCH', body: { lat: coords[0], lng: coords[1], updated_at: new Date().toISOString() }, auth: true, prefer: 'return=minimal' }); },
@@ -307,7 +319,7 @@ Object.assign(Api, {
 });
 
 const PlacesStore = {
-  key: 'yagmort.places.v1',
+  key: REMOTE ? 'yagmort.places.v2' : 'yagmort.places.v1',
   local() { try { return JSON.parse(localStorage.getItem(this.key)); } catch { return null; } },
   saveLocal(list) { try { localStorage.setItem(this.key, JSON.stringify(list)); } catch {} },
   // all = true — с выключенными (для админки)
@@ -357,9 +369,6 @@ const IDEAS = [
   { id: 'team-building', tag: 'Программа', name: 'Тимбилдинг в лесу', img: 'img/quest.jpg', price: 25000, when: 'по заявке, лучше в будни',
     desc: 'Командный квест, беседка на 12 человек, мангал и ведущий. Цена за группу до 10 человек, каждый следующий — 2 000 ₽.',
     pitch: 'Корпоративные бюджеты и загрузка в будни. Одна заявка — сразу 10–30 гостей.' },
-  { id: 'birthday', tag: 'Программа', name: 'День рождения в лесу', img: 'img/disco.jpg', price: 15000, when: 'по заявке',
-    desc: 'Беседка на 12 человек, квест или детская дискотека с аниматором и зона для торта. Цена за группу до 12 гостей.',
-    pitch: 'Готовый пакет продавать проще, чем отдельные услуги. Дети потом зовут на праздник в парк друзей.' },
   { id: 'kort-aika-craft', tag: 'Мастер-класс', name: 'Мастерские «Кӧрт Айка»', img: 'img/events.jpg', price: 900, when: 'по субботам, 12:00',
     desc: 'Коми ремёсла от мастеров: кузнечное дело, выпечка югыдтыдорского хлеба, роспись по дереву.',
     pitch: 'У группы уже есть альбомы про «Кӧрт Айку» и югыдтыдорский хлеб. Работа с мастерами даёт контент для соцсетей и интерес туристов.' },
@@ -389,7 +398,7 @@ const IDEAS = [
     pitch: 'Поляна невест уже есть. Пакет с фотографом продаётся дороже простой аренды, а фото уходят в соцсети пар.' },
 ];
 const DEFAULT_EVENTS = [
-  ...SERVICES.map((s, i) => ({ ...s, when: s.when || '', pitch: '', published: true, sort: i })),
+  ...SERVICES.map((s, i) => ({ ...s, when: s.when || '', pitch: '', published: true, sort: s.sort ?? i })),
   ...IDEAS.map((e, i) => ({ ...e, published: false, sort: 100 + i })),
 ];
 // События хранятся в таблице places: строки с id «ev-…» и меткой '__event__' в facts.
@@ -417,7 +426,7 @@ Object.assign(Api, {
 });
 
 const EventsStore = {
-  key: 'yagmort.events.v1',
+  key: REMOTE ? 'yagmort.events.v2' : 'yagmort.events.v1',
   local() { try { return JSON.parse(localStorage.getItem(this.key)); } catch { return null; } },
   saveLocal(list) { try { localStorage.setItem(this.key, JSON.stringify(list)); } catch {} },
   // all = true — вместе с черновиками (для админки)
